@@ -107,33 +107,33 @@ nav button.active { background: none; color: var(--accent); font-weight: 600; }
 // bw: true — упражнение с собственным весом, вес необязателен
 const PLAN = [
   { id: 'mon', wd: 1, short: 'Пн · Верх', title: 'Понедельник · Верх (сила)',
-    sub: 'Опускание 2–3 сек, подъём 1 сек. 1–2 повтора в запасе.',
+    sub: 'Опускай вес подконтрольно. Оставляй 1–3 повтора в запасе.',
     ex: [
       { id: 'incline_smith', name: 'Жим в Смите на наклонной 30°', sets: 4, min: 8, max: 10, rest: '3 мин', tip: 'Гриф к верху груди, стопоры чуть выше груди' },
       // id прежний (lat_pd), чтобы сохранились уже записанные данные
-      { id: 'lat_pd', name: 'Подтягивания', sets: 4, min: 8, max: 10, rest: '2 мин', tip: 'С отягощением — пиши вес в «доп. кг»', bw: true },
+      { id: 'lat_pd', name: 'Подтягивания', sets: 4, min: 8, max: 10, rest: '2,5 мин', tip: 'С отягощением — пиши вес в «доп. кг»', bw: true },
       { id: 'smith_ohp', name: 'Жим в Смите сидя (спинка 75–80°)', sets: 3, min: 8, max: 10, rest: '2 мин' },
       { id: 'dips', name: 'Брусья', sets: 3, min: 8, max: 12, rest: '2 мин', tip: 'С отягощением — пиши вес в «доп. кг»', bw: true },
       { id: 'cable_row', name: 'Тяга горизонтального блока', sets: 3, min: 10, max: 10, rest: '2 мин' },
-      { id: 'rope_pd', name: 'Разгибания на блоке с канатом', sets: 3, min: 10, max: 12, rest: '1,5 мин' },
+      { id: 'rope_pd', name: 'Разгибания на блоке с канатом', sets: 2, min: 10, max: 12, rest: '1,5 мин' },
       { id: 'hammer_curl', name: 'Молотки с гантелями', sets: 3, min: 10, max: 12, rest: '1,5 мин' },
       { id: 'lat_raise', name: 'Махи в стороны в тренажёре', sets: 3, min: 12, max: 15, rest: '1,5 мин' }
     ] },
   { id: 'tue', wd: 2, short: 'Вт · Низ', title: 'Вторник · Низ (сила)',
-    sub: 'Опускание 2–3 сек, подъём 1 сек. 1–2 повтора в запасе.',
+    sub: 'Опускай вес подконтрольно. Оставляй 1–3 повтора в запасе.',
     ex: [
       { id: 'leg_press', name: 'Жим ногами', sets: 4, min: 8, max: 10, rest: '3 мин' },
       { id: 'hyper', name: 'Гиперэкстензия с блином', sets: 4, min: 10, max: 12, rest: '2 мин', tip: 'Спина ровная, наклон за счёт таза' },
-      { id: 'seated_curl', name: 'Сгибания ног лёжа', sets: 3, min: 10, max: 12, rest: '1,5 мин' },
+      { id: 'leg_curl_seated', name: 'Сгибания ног сидя', sets: 3, min: 10, max: 12, rest: '1,5 мин' },
       { id: 'leg_ext', name: 'Разгибания ног', sets: 3, min: 10, max: 12, rest: '1,5 мин' },
       { id: 'calf_stand', name: 'Икры стоя в гакк-машине', sets: 4, min: 10, max: 12, rest: '1,5 мин', tip: 'Блин или степ под носки, пауза 1–2 сек внизу в растяжении' },
       { id: 'rev_crunch', name: 'Обратные скручивания на наклонной скамье', sets: 3, min: 10, max: 15, rest: '1 мин', tip: 'Отрывать таз, опускать 2–3 сек', bw: true }
     ] },
   { id: 'thu', wd: 4, short: 'Чт · Верх', title: 'Четверг · Верх (объём)',
-    sub: 'Без пауз в суставах. Последний подход в изоляции — до отказа.',
+    sub: 'Оставляй 1–3 повтора в запасе. В последнем подходе изоляции можно дойти до технического отказа по самочувствию.',
     ex: [
       { id: 'hammer_press', name: 'Жим в «Хаммере» сидя', sets: 4, min: 12, max: 15, rest: '2–2,5 мин' },
-      { id: 'tbar', name: 'Тяга Т-грифа с упором в грудь', sets: 4, min: 12, max: 12, rest: '2 мин' },
+      { id: 'tbar', name: 'Тяга Т-грифа с упором в грудь', sets: 4, min: 10, max: 12, rest: '2,5 мин' },
       { id: 'pd_neutral', name: 'Тяга верхнего блока нейтральным хватом', sets: 3, min: 12, max: 15, rest: '1,5–2 мин', tip: 'Вверху полностью растянуть широчайшие' },
       { id: 'lat_raise', name: 'Махи в стороны в тренажёре', sets: 4, min: 12, max: 15, rest: '1,5 мин' },
       { id: 'cross', name: 'Сведения в кроссовере', sets: 2, min: 12, max: 15, rest: '1,5 мин' },
@@ -142,9 +142,9 @@ const PLAN = [
       { id: 'ez_curl', name: 'Суперсет 2: подъём EZ-грифа стоя', sets: 3, min: 12, max: 15, rest: '2 мин после пары' }
     ] },
   { id: 'fri', wd: 5, short: 'Пт · Низ', title: 'Пятница · Низ (объём)',
-    sub: 'Без пауз в суставах. Последний подход в изоляции — до отказа.',
+    sub: 'Оставляй 1–3 повтора в запасе. В последнем подходе изоляции можно дойти до технического отказа по самочувствию.',
     ex: [
-      { id: 'hack', name: 'Гакк-приседания', sets: 4, min: 12, max: 12, rest: '2,5 мин' },
+      { id: 'hack', name: 'Гакк-приседания', sets: 4, min: 10, max: 12, rest: '3 мин' },
       { id: 'lying_curl', name: 'Сгибания ног лёжа', sets: 4, min: 12, max: 15, rest: '1,5 мин' },
       { id: 'lunges', name: 'Шагающие выпады с гантелями', sets: 3, min: 12, max: 14, rest: '2 мин', tip: 'Повторы = шагов на каждую ногу' },
       { id: 'calf_seat', name: 'Икры сидя', sets: 4, min: 15, max: 15, rest: '1,5 мин' },
@@ -253,7 +253,7 @@ const ALL_EX = [];
 PLAN.forEach(d => d.ex.forEach(e => { if (!ALL_EX.some(x => x.id === e.id)) ALL_EX.push(e); }));
 
 // Названия упражнений, убранных из плана (для просмотра старых тренировок)
-const OLD_NAMES = { incline_db: 'Жим гантелей на наклонной 30°', hang_raise: 'Подъём ног в висе', incline_curl: 'Бицепс на наклонной скамье' };
+const OLD_NAMES = { seated_curl: 'Сгибания ног лёжа', incline_db: 'Жим гантелей на наклонной 30°', hang_raise: 'Подъём ног в висе', incline_curl: 'Бицепс на наклонной скамье' };
 const exName = id => (ALL_EX.find(e => e.id === id) || {}).name || OLD_NAMES[id] || id;
 
 // Последний сохранённый результат по упражнению
@@ -308,7 +308,7 @@ function renderWorkout() {
       h += `<div class="prev">Прошлый раз (${fmtDate(prev.date)}): ${esc(fmtSets(prev.sets))}</div>`;
       // Двойная прогрессия: все подходы на верхней границе — пора прибавлять вес
       if (ex.max && prev.sets.length >= ex.sets && prev.sets.every(s => num(s.r) >= ex.max))
-        h += `<div class="hint">↑ Все подходы на верхней границе — прибавь 2,5–5% веса</div>`;
+        h += `<div class="hint">↑ Если все подходы сделаны с одинаковым весом и на последнем осталось 1–2 повтора в запасе, прибавь минимальный доступный шаг</div>`;
     }
     if (exNotes[ex.id]) h += `<div class="coach-ex">🎯 ${esc(exNotes[ex.id])}</div>`;
     h += `<div class="set-head"><span>#</span><span>${ex.bw ? 'доп. кг' : 'кг'}</span><span>повторы</span><span></span></div>`;

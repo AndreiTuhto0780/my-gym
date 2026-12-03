@@ -1,5 +1,5 @@
 // Офлайн-режим: сначала сеть (чтобы получать обновления), без сети — из кэша
-const CACHE = 'gym-diary-v3';
+const CACHE = 'gym-diary-v5';
 const FILES = ['./', './index.html', './manifest.json', './icon.svg', './notes.json'];
 
 self.addEventListener('install', e => {
