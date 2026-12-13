@@ -71,6 +71,8 @@ input { text-align: center; }
 .set .n { color: var(--muted); text-align: center; }
 .done-btn { padding: 10px 0; }
 .done-btn.on { background: var(--ok); border-color: var(--ok); color: var(--ok-text); }
+.rir { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
+.rir input { width: 4.5rem; }
 .row-btns { display: flex; gap: 8px; margin-top: 8px; }
 .row-btns button { flex: 1; font-size: 14px; padding: 6px; }
 .list-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
@@ -337,7 +339,8 @@ function today() {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 const fmtDate = iso => { const [y, m, d] = String(iso).split('-'); return d + '.' + m + '.' + String(y).slice(2); };
-const fmtSets = sets => sets.map(s => (s.w ? s.w + '×' : '') + s.r).join(', ');
+const fmtSets = sets => sets.map(s => (s.w ? s.w + '×' : '') + s.r +
+  (Number.isSafeInteger(s.rir) && s.rir >= 0 ? ' (запас: ' + s.rir + ')' : '')).join(', ');
 function toast(text) {
   const t = document.createElement('div');
   t.className = 'toast'; t.textContent = text;
@@ -415,7 +418,10 @@ function renderWorkout() {
         <input inputmode="numeric" data-ex="${ex.id}" data-i="${i}" data-f="r" value="${esc(s.r)}" placeholder="${ex.max || ''}">
         <button class="done-btn ${s.done ? 'on' : ''}" data-done="${ex.id}" data-i="${i}">✓</button></div>`;
     });
-    h += `<div class="row-btns"><button class="ghost" data-add="${ex.id}">+ подход</button>
+    h += `<label class="rir meta">Запас повторов в последнем подходе
+      <input inputmode="numeric" data-rir="${ex.id}" value="${esc(dr.rir?.[ex.id] ?? '')}" placeholder="—">
+      </label>
+      <div class="row-btns"><button class="ghost" data-add="${ex.id}">+ подход</button>
       <button class="ghost" data-del="${ex.id}">− подход</button></div></div>`;
   });
   h += '<button class="primary" id="finish">Сохранить тренировку</button>';
@@ -427,10 +433,21 @@ function finishWorkout() {
   const dr = getDraft(day);
   const ex = {};
   // Сохраняем только подходы, где указаны повторы
-  day.ex.forEach(e => {
+  for (const e of day.ex) {
     const sets = dr[e.id].filter(s => num(s.r) > 0).map(s => ({ w: num(s.w), r: num(s.r) }));
-    if (sets.length) ex[e.id] = sets;
-  });
+    if (!sets.length) continue;
+    const raw = String(dr.rir?.[e.id] ?? '').trim();
+    if (raw !== '') {
+      const rir = Number(raw);
+      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(rir)) {
+        alert('Укажи целое число от 0 в поле запаса повторов: ' + e.name);
+        document.querySelector(`[data-rir="${e.id}"]`)?.focus();
+        return;
+      }
+      sets[sets.length - 1].rir = rir;
+    }
+    ex[e.id] = sets;
+  }
   if (!Object.keys(ex).length) { alert('Не заполнено ни одного подхода'); return; }
   db.workouts.push({ id: Date.now(), date: today(), day: day.id, ex });
   delete db.drafts[day.id];
@@ -577,11 +594,16 @@ $('#nav').addEventListener('click', e => {
   if (b) { tab = b.dataset.tab; window.scrollTo(0, 0); render(); }
 });
 
-// Ввод веса/повторов — сразу сохраняем черновик
+// Ввод веса, повторов и запаса сразу сохраняем в черновике
 $('#app').addEventListener('input', e => {
   const t = e.target;
-  if (!t.dataset.ex) return;
-  db.drafts[curDay][t.dataset.ex][+t.dataset.i][t.dataset.f] = t.value;
+  if (t.dataset.rir) {
+    const draft = db.drafts[curDay];
+    draft.rir = draft.rir || {};
+    draft.rir[t.dataset.rir] = t.value;
+  } else if (t.dataset.ex) {
+    db.drafts[curDay][t.dataset.ex][+t.dataset.i][t.dataset.f] = t.value;
+  } else return;
   save();
 });
 
