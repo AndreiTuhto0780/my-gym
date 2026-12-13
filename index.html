@@ -428,6 +428,40 @@ function renderWorkout() {
   $('#app').innerHTML = h;
 }
 
+function workoutFeedback(day, exercises) {
+  const feedback = { met: 0, total: day.ex.length, progress: [], below: [], missing: [], hard: [] };
+  for (const exercise of day.ex) {
+    const { id, min, sets: target } = exercise;
+    const sets = exercises[id] || [];
+    if (sets.length < target) feedback.missing.push(id);
+    if (sets.some(set => set.r < min)) feedback.below.push(id);
+    if (sets.length >= target && sets.every(set => set.r >= min)) feedback.met++;
+    if (sets[sets.length - 1]?.rir === 0) feedback.hard.push(id);
+
+    const previous = lastResult(id)?.sets;
+    if (!previous?.length || sets.length !== previous.length) continue;
+    const comparable = sets.every((set, i) => set.w >= previous[i].w && set.r >= previous[i].r);
+    const improved = sets.some((set, i) => set.w > previous[i].w || set.r > previous[i].r);
+    if (comparable && improved) feedback.progress.push(id);
+  }
+  return feedback;
+}
+
+function renderFeedback(feedback) {
+  const names = ids => esc(ids.slice(0, 3).map(exName).join(', ')) +
+    (ids.length > 3 ? ` и ещё ${ids.length - 3}` : '');
+  const good = [];
+  const next = [];
+  if (feedback.met) good.push(`План по подходам и минимуму повторов выполнен в ${feedback.met} из ${feedback.total} упражнений.`);
+  if (feedback.progress.length) good.push(`Больше веса или повторов, чем в прошлой записи: ${names(feedback.progress)}.`);
+  if (feedback.missing.length) next.push(`Записано меньше подходов, чем в плане: ${names(feedback.missing)}.`);
+  if (feedback.below.length) next.push(`Есть подходы ниже диапазона повторов: ${names(feedback.below)}. Проверь вес и время отдыха.`);
+  if (feedback.hard.length) next.push(`Последний подход без запаса: ${names(feedback.hard)}. Проверь, восстанавливаешься ли к следующей тренировке.`);
+  return `<div class="card coach"><b>Разбор тренировки</b>
+    <p><b>Что получилось</b><br>${good.join('<br>') || 'Запись сохранена. Пока нет сопоставимой прибавки или полностью выполненного упражнения.'}</p>
+    <p><b>На что обратить внимание</b><br>${next.join('<br>') || 'По записанным подходам явных отклонений от плана нет.'}</p></div>`;
+}
+
 function finishWorkout() {
   const day = PLAN.find(d => d.id === curDay);
   const dr = getDraft(day);
@@ -449,13 +483,16 @@ function finishWorkout() {
     ex[e.id] = sets;
   }
   if (!Object.keys(ex).length) { alert('Не заполнено ни одного подхода'); return; }
-  db.workouts.push({ id: Date.now(), date: today(), day: day.id, ex });
+  const workout = { id: Date.now(), date: today(), day: day.id, ex, feedback: workoutFeedback(day, ex) };
+  db.workouts.push(workout);
   delete db.drafts[day.id];
   save();
   markDirty();
   toast('Тренировка сохранена');
-  window.scrollTo(0, 0);
+  tab = 'history';
+  openW = workout.id;
   render();
+  document.querySelector(`[data-openw="${workout.id}"]`)?.scrollIntoView({ block: 'start' });
 }
 
 // ===== График (SVG без библиотек) =====
@@ -502,7 +539,8 @@ function renderHistory() {
     // По нажатию на строку раскрываем все упражнения тренировки
     // Разбор тренера из notes.json (ключ — дата тренировки)
     const review = NOTES && NOTES.reviews && NOTES.reviews[w.date];
-    const details = open ? '<div class="w-details">' + Object.entries(w.ex).map(([id, sets]) =>
+    const details = open ? '<div class="w-details">' +
+      (w.feedback ? renderFeedback(w.feedback) : '') + Object.entries(w.ex).map(([id, sets]) =>
       `<div><b>${esc(exName(id))}</b><br><span class="meta">${esc(fmtSets(sets))}</span></div>`).join('') +
       (review ? `<div class="card coach"><b>Разбор тренера</b><br>${esc(review).replace(/\n/g, '<br>')}</div>` : '') + '</div>' : '';
     return `<div class="list-item"><button class="w-open" data-openw="${w.id}">${open ? '▾' : '▸'} ${fmtDate(w.date)} · ${d ? d.short : ''} · ${Object.keys(w.ex).length} упр.${review ? ' 📝' : ''}</button>
