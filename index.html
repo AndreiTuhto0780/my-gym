@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="ru">
 <head>
+<script src="https://telegram.org/js/telegram-web-app.js?65" defer></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111418">
@@ -180,57 +181,153 @@ function save() {
 // Просим браузер не удалять данные при нехватке места
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
-// ===== Синхронизация с закрытым репозиторием GitHub =====
-// Токен и состояние хранятся отдельно от данных, в файл экспорта не попадают
-const SYNC_URL = 'https://api.github.com/repos/treasurefigeroa602-sudo/gym-diary-data/contents/data.json';
-const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
-const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
-let syncState = {};
-try { syncState = JSON.parse(lsGet('gym_sync')) || {}; } catch (e) {}
+// ===== Синхронизация истории через Telegram =====
+const SYNC_GROUPS = { w: 'workouts', m: 'measures' };
+const CLOUD_KEY = /^gym_(w|m)_(\d+)$/;
+const DELETED_KEY = /^gym_deleted_(w|m)_(\d+)$/;
+let cloud;
 let syncing = false;
+let syncAgain = false;
+let syncStatus = 'Открой дневник через бота в Telegram для синхронизации.';
 
-function setSync(patch) {
-  Object.assign(syncState, patch);
-  lsSet('gym_sync', JSON.stringify(syncState));
-  if (tab === 'history') render();
+function cloudCall(method, ...args) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Telegram не ответил')), 15000);
+    try {
+      cloud[method](...args, (error, result) => {
+        clearTimeout(timeout);
+        if (error) reject(new Error(error));
+        else resolve(result);
+      });
+    } catch (error) {
+      clearTimeout(timeout);
+      reject(error);
+    }
+  });
 }
-// Вызывается после любого изменения тренировок или замеров
-function markDirty() { setSync({ pending: true }); trySync(); }
 
-// UTF-8 → base64 (GitHub API принимает содержимое файла в base64)
-function b64(str) {
-  const bytes = new TextEncoder().encode(str);
-  let bin = '';
-  bytes.forEach(b => { bin += String.fromCharCode(b); });
-  return btoa(bin);
+function setSyncStatus(status) {
+  if (status === syncStatus) return;
+  syncStatus = status;
+  const label = document.querySelector('#syncStatus');
+  if (label) label.textContent = status;
+}
+
+function recordKey(group, id) { return 'gym_' + group + '_' + id; }
+function deletedKey(key) { return key.replace('gym_', 'gym_deleted_'); }
+
+function mergeRecords(current, incoming) {
+  const merged = new Map(current.map(record => [String(record.id), record]));
+  for (const record of incoming) {
+    const id = String(record.id);
+    if (!merged.has(id)) merged.set(id, record);
+  }
+  return [...merged.values()].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+}
+
+function deleteRecord(group, id) {
+  db.deleted = db.deleted || {};
+  db.deleted[deletedKey(recordKey(group, id))] = true;
+  const collection = SYNC_GROUPS[group];
+  db[collection] = db[collection].filter(record => record.id !== id);
+  save();
+  markDirty();
+  render();
+}
+
+function markDirty() {
+  if (syncing) syncAgain = true;
+  else trySync();
 }
 
 async function trySync() {
-  const token = lsGet('gym_token');
-  if (!token || !syncState.pending || syncing || !navigator.onLine) return;
+  if (!cloud || syncing) return;
+  if (!navigator.onLine) {
+    setSyncStatus('Нет сети. Записи сохранены на устройстве.');
+    return;
+  }
   syncing = true;
   try {
-    const headers = { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' };
-    // Нужен sha текущего файла, чтобы его перезаписать
-    let sha;
-    const g = await fetch(SYNC_URL, { headers, cache: 'no-store' });
-    if (g.ok) sha = (await g.json()).sha;
-    else if (g.status !== 404) throw g.status;
-    const content = b64(JSON.stringify({ workouts: db.workouts, measures: db.measures }, null, 1));
-    const p = await fetch(SYNC_URL, {
-      method: 'PUT', headers,
-      body: JSON.stringify({ message: 'Синхронизация ' + today(), content, sha })
-    });
-    if (!p.ok) throw p.status;
-    setSync({ pending: false, last: new Date().toISOString(), error: '' });
-  } catch (e) {
-    const msg = e === 401 ? 'неверный или просроченный токен' : (e === 403 || e === 404) ? 'у токена нет доступа к gym-diary-data' : 'нет связи, повторю позже';
-    setSync({ error: msg });
-  }
-  syncing = false;
-}
-window.addEventListener('online', trySync);
+    const keys = new Set(await cloudCall('getKeys'));
+    const deleted = new Set([...keys].filter(key => DELETED_KEY.test(key)));
+    const localKeys = new Set(Object.entries(SYNC_GROUPS).flatMap(([group, collection]) =>
+      db[collection].map(record => recordKey(group, record.id))));
+    const toRead = [...keys].filter(key =>
+      CLOUD_KEY.test(key) && !localKeys.has(key) && !deleted.has(deletedKey(key)));
+    const incoming = { workouts: [], measures: [] };
+    for (let i = 0; i < toRead.length; i += 32) {
+      const values = await cloudCall('getItems', toRead.slice(i, i + 32));
+      for (const [key, value] of Object.entries(values)) {
+        const match = key.match(CLOUD_KEY);
+        if (!match || !value) continue;
+        const [, group, id] = match;
+        const record = JSON.parse(value);
+        if (String(record.id) === id && typeof record.date === 'string') {
+          incoming[SYNC_GROUPS[group]].push(record);
+        }
+      }
+    }
 
+    db.deleted = db.deleted || {};
+    const pendingDeletes = Object.keys(db.deleted).filter(key => DELETED_KEY.test(key) && !deleted.has(key));
+    for (const key of deleted) db.deleted[key] = true;
+
+    let changed = false;
+    for (const [group, collection] of Object.entries(SYNC_GROUPS)) {
+      const previous = db[collection];
+      const merged = mergeRecords(previous, incoming[collection])
+        .filter(record => !db.deleted[deletedKey(recordKey(group, record.id))]);
+      changed ||= merged.length !== previous.length || merged.some((record, i) => record !== previous[i]);
+      db[collection] = merged;
+    }
+    if (changed) {
+      save();
+      if (tab !== 'measures') render();
+    }
+
+    for (const key of pendingDeletes) await cloudCall('setItem', key, '1');
+    let oversized = false;
+    for (const [group, collection] of Object.entries(SYNC_GROUPS)) {
+      for (const record of db[collection]) {
+        const key = recordKey(group, record.id);
+        if (keys.has(key) || db.deleted[deletedKey(key)] || !CLOUD_KEY.test(key)) continue;
+        const value = JSON.stringify(record);
+        if (value.length > 4096) { oversized = true; continue; }
+        await cloudCall('setItem', key, value);
+      }
+    }
+    setSyncStatus(oversized
+      ? 'Крупная запись осталась на устройстве: превышен лимит Telegram.'
+      : 'Синхронизировано с Telegram.');
+  } catch (error) {
+    setSyncStatus('Синхронизация не завершилась. Дневник повторит попытку.');
+  } finally {
+    syncing = false;
+    if (syncAgain) {
+      syncAgain = false;
+      trySync();
+    }
+  }
+}
+
+function initCloudSync() {
+  const webApp = window.Telegram?.WebApp;
+  if (!webApp?.initData) return;
+  webApp.ready();
+  if (!webApp.isVersionAtLeast('6.9') || !webApp.CloudStorage) {
+    setSyncStatus('Обнови Telegram для синхронизации.');
+    return;
+  }
+  cloud = webApp.CloudStorage;
+  setSyncStatus('Подключение к облаку Telegram…');
+  window.addEventListener('online', markDirty);
+  webApp.onEvent('activated', trySync);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) trySync();
+  });
+  setInterval(() => { if (!document.hidden) trySync(); }, 30000);
+  trySync();
+}
 // ===== Утилиты =====
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -396,22 +493,10 @@ function renderHistory() {
   }).join('');
   h += '</div>';
 
-  // Состояние синхронизации
-  const hasToken = !!lsGet('gym_token');
-  let st = 'Не настроена — вставьте токен';
-  if (hasToken) {
-    if (syncState.error && syncState.pending) st = '⚠️ Не отправлено: ' + syncState.error;
-    else if (syncState.pending) st = '⏳ Ждёт отправки';
-    else if (syncState.last) st = '✅ Отправлено ' + new Date(syncState.last).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    else st = 'Токен сохранён';
-  }
-  h += `<div class="card"><h3>Синхронизация с тренером</h3>
-    <p class="meta">${esc(st)}</p>
-    <input type="password" id="tokenInput" placeholder="${hasToken ? 'токен сохранён' : 'github_pat_…'}" autocomplete="off" style="text-align:left">
-    <div class="row-btns"><button id="saveToken">Сохранить токен</button><button id="syncNow">Отправить сейчас</button></div></div>`;
-
+  h += `<div class="card"><h3>Синхронизация Telegram</h3>
+    <p id="syncStatus" class="meta">${esc(syncStatus)}</p></div>`;
   h += `<div class="card"><h3>Резервная копия</h3>
-    <p class="meta">Данные хранятся только в этом телефоне. Время от времени сохраняйте копию в файл.</p>
+    <p class="meta">Сохрани историю в файл для резервного копирования.</p>
     <div class="row-btns"><button id="export">Сохранить в файл</button><button id="import">Загрузить из файла</button></div></div>`;
   $('#app').innerHTML = h;
 }
@@ -431,9 +516,13 @@ function importData(file) {
     try {
       const d = JSON.parse(fr.result);
       if (!Array.isArray(d.workouts)) throw new Error();
-      if (!confirm('Заменить текущие данные данными из файла?')) return;
-      localStorage.setItem(KEY, JSON.stringify(d));
-      db = load();
+      if (!confirm('Добавить записи из файла в текущий дневник?')) return;
+      db.workouts = mergeRecords(db.workouts, d.workouts);
+      db.measures = mergeRecords(db.measures, Array.isArray(d.measures) ? d.measures : []);
+      for (const [group, collection] of Object.entries(SYNC_GROUPS)) {
+        db[collection] = db[collection].filter(record => !db.deleted?.[deletedKey(recordKey(group, record.id))]);
+      }
+      save();
       markDirty();
       toast('Данные загружены');
       render();
@@ -521,26 +610,15 @@ $('#app').addEventListener('click', e => {
   }
   else if (ds.openw) { openW = openW === +ds.openw ? null : +ds.openw; render(); }
   else if (ds.delw) {
-    if (confirm('Удалить эту тренировку?')) { db.workouts = db.workouts.filter(w => w.id !== +ds.delw); save(); markDirty(); render(); }
+    if (confirm('Удалить эту тренировку?')) deleteRecord('w', +ds.delw);
   }
   else if (ds.delm) {
-    if (confirm('Удалить этот замер?')) { db.measures = db.measures.filter(m => m.id !== +ds.delm); save(); markDirty(); render(); }
+    if (confirm('Удалить этот замер?')) deleteRecord('m', +ds.delm);
   }
   else if (b.id === 'finish') finishWorkout();
   else if (b.id === 'saveMeasure') saveMeasure();
   else if (b.id === 'export') exportData();
   else if (b.id === 'import') $('#importFile').click();
-  else if (b.id === 'saveToken') {
-    const t = $('#tokenInput').value.trim();
-    if (!t) { alert('Вставьте токен'); return; }
-    lsSet('gym_token', t);
-    toast('Токен сохранён');
-    markDirty(); // сразу отправляем все записи
-  }
-  else if (b.id === 'syncNow') {
-    if (!lsGet('gym_token')) { alert('Сначала сохраните токен'); return; }
-    markDirty();
-  }
 });
 
 $('#importFile').addEventListener('change', e => {
@@ -559,7 +637,7 @@ fetch('notes.json', { cache: 'no-store' })
   .catch(() => {});
 
 render();
-trySync(); // если что-то не отправилось в прошлый раз
+document.addEventListener('DOMContentLoaded', initCloudSync);
 </script>
 </body>
 </html>
