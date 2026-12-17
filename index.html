@@ -81,6 +81,11 @@ input { text-align: center; }
 .w-details { display: grid; gap: 8px; padding: 4px 0 12px 16px; font-size: 14px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .grid2 label { font-size: 13px; color: var(--muted); }
+.protein-form { display: grid; gap: 10px; }
+.protein-form label { display: grid; gap: 4px; }
+.protein-form [hidden] { display: none; }
+.protein-entry-name { overflow-wrap: anywhere; min-width: 0; }
+.protein-entry-amount { white-space: nowrap; margin-left: auto; }
 .chart { width: 100%; height: auto; display: block; }
 .chart text { fill: var(--muted); font-size: 11px; }
 nav {
@@ -102,6 +107,7 @@ nav button.active { background: none; color: var(--accent); font-weight: 600; }
   <button data-tab="workout">Тренировка</button>
   <button data-tab="history">История</button>
   <button data-tab="measures">Замеры</button>
+  <button data-tab="protein">Белок</button>
 </nav>
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 
@@ -173,6 +179,7 @@ function load() {
   try { d = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
   d.workouts = d.workouts || [];
   d.measures = d.measures || [];
+  d.protein = d.protein || [];
   d.drafts = d.drafts || {};
   return d;
 }
@@ -184,9 +191,9 @@ function save() {
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
 // ===== Синхронизация истории через Telegram =====
-const SYNC_GROUPS = { w: 'workouts', m: 'measures' };
-const CLOUD_KEY = /^gym_(w|m)_(\d+)$/;
-const DELETED_KEY = /^gym_deleted_(w|m)_(\d+)$/;
+const SYNC_GROUPS = { w: 'workouts', m: 'measures', p: 'protein' };
+const CLOUD_KEY = /^gym_(w|m|p)_(\d+)$/;
+const DELETED_KEY = /^gym_deleted_(w|m|p)_(\d+)$/;
 let cloud;
 let syncing = false;
 let syncAgain = false;
@@ -256,7 +263,7 @@ async function trySync() {
       db[collection].map(record => recordKey(group, record.id))));
     const toRead = [...keys].filter(key =>
       CLOUD_KEY.test(key) && !localKeys.has(key) && !deleted.has(deletedKey(key)));
-    const incoming = { workouts: [], measures: [] };
+    const incoming = { workouts: [], measures: [], protein: [] };
     for (let i = 0; i < toRead.length; i += 32) {
       const values = await cloudCall('getItems', toRead.slice(i, i + 32));
       for (const [key, value] of Object.entries(values)) {
@@ -284,7 +291,8 @@ async function trySync() {
     }
     if (changed) {
       save();
-      if (tab !== 'measures') render();
+      if (tab === 'protein') renderProteinEntries();
+      else if (tab !== 'measures') render();
     }
 
     for (const key of pendingDeletes) await cloudCall('setItem', key, '1');
@@ -572,10 +580,10 @@ function importData(file) {
       const d = JSON.parse(fr.result);
       if (!Array.isArray(d.workouts)) throw new Error();
       if (!confirm('Добавить записи из файла в текущий дневник?')) return;
-      db.workouts = mergeRecords(db.workouts, d.workouts);
-      db.measures = mergeRecords(db.measures, Array.isArray(d.measures) ? d.measures : []);
       for (const [group, collection] of Object.entries(SYNC_GROUPS)) {
-        db[collection] = db[collection].filter(record => !db.deleted?.[deletedKey(recordKey(group, record.id))]);
+        const incoming = Array.isArray(d[collection]) ? d[collection] : [];
+        db[collection] = mergeRecords(db[collection], incoming)
+          .filter(record => !db.deleted?.[deletedKey(recordKey(group, record.id))]);
       }
       save();
       markDirty();
@@ -619,11 +627,77 @@ function saveMeasure() {
   render();
 }
 
+// ===== Вкладка «Белок» =====
+let proteinDate = today();
+const proteinFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
+
+function renderProtein() {
+  $('#app').innerHTML = `<h2>Белок</h2>
+    <div class="card"><label>Дата<input type="date" id="proteinDate" value="${esc(proteinDate)}"></label></div>
+    <section class="card" id="proteinEntries" aria-live="polite"></section>
+    <form class="card protein-form" id="proteinForm">
+      <label>Продукт <input name="food" maxlength="80" placeholder="Например, творог"></label>
+      <label>Как посчитать
+        <select name="mode" id="proteinMode">
+          <option value="grams">Ввести граммы белка</option>
+          <option value="portion">Рассчитать по весу порции</option>
+        </select>
+      </label>
+      <label id="proteinDirect">Белок, г<input name="grams" inputmode="decimal" placeholder="25"></label>
+      <div id="proteinPortion" hidden><div class="grid2">
+        <label>Вес порции, г<input name="portion" inputmode="decimal" placeholder="150"></label>
+        <label>Белок на 100 г<input name="per100" inputmode="decimal" placeholder="16"></label>
+      </div></div>
+      <button class="primary" type="submit">Добавить белок</button>
+    </form>
+    <p id="syncStatus" class="meta">${esc(syncStatus)}</p>`;
+  renderProteinEntries();
+}
+
+function renderProteinEntries() {
+  const entries = db.protein.filter(entry => entry.date === proteinDate);
+  const total = entries.reduce((sum, entry) => sum + entry.grams, 0);
+  $('#proteinEntries').innerHTML = `<h3>Белок за день · ${proteinFormat.format(total)} г</h3>` +
+    (entries.length ? entries.slice().reverse().map(entry =>
+      `<div class="list-item"><span class="protein-entry-name">${esc(entry.food || 'Белок')}</span>
+        <span class="protein-entry-amount">${proteinFormat.format(entry.grams)} г</span>
+        <button type="button" class="danger" data-delp="${Number(entry.id)}" aria-label="Удалить запись о белке">✕</button></div>`
+    ).join('') : '<p class="meta">Записей за этот день пока нет.</p>');
+}
+
+function positiveDecimal(value) {
+  const raw = value.trim().replace(',', '.');
+  const number = Number(raw);
+  return /^\d*\.?\d+$/.test(raw) && Number.isFinite(number) && number > 0 ? number : NaN;
+}
+
+function saveProtein(form) {
+  const fields = new FormData(form);
+  let grams = positiveDecimal(fields.get('grams'));
+  if (fields.get('mode') === 'portion') {
+    const portion = positiveDecimal(fields.get('portion'));
+    const per100 = positiveDecimal(fields.get('per100'));
+    if (!Number.isFinite(portion) || !Number.isFinite(per100) || per100 > 100) {
+      alert('Укажи вес порции больше нуля и количество белка на 100 г больше 0 и до 100.');
+      return;
+    }
+    grams = portion * (per100 / 100);
+  }
+  if (!Number.isFinite(grams) || grams <= 0) { alert('Укажи количество белка больше нуля.'); return; }
+  db.protein.push({ id: Date.now(), date: proteinDate, food: fields.get('food').trim(), grams });
+  save();
+  markDirty();
+  for (const name of ['food', 'grams', 'portion', 'per100']) form.elements.namedItem(name).value = '';
+  renderProteinEntries();
+  toast('Белок добавлен');
+}
+
 // ===== Отрисовка и обработчики =====
 function render() {
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   if (tab === 'workout') renderWorkout();
   else if (tab === 'history') renderHistory();
+  else if (tab === 'protein') renderProtein();
   else renderMeasures();
 }
 
@@ -648,6 +722,22 @@ $('#app').addEventListener('input', e => {
 $('#app').addEventListener('change', e => {
   if (e.target.id === 'histEx') { histEx = e.target.value; render(); }
   if (e.target.id === 'histMetric') { histMetric = e.target.value; render(); }
+  if (e.target.id === 'proteinDate') {
+    proteinDate = e.target.value || today();
+    e.target.value = proteinDate;
+    renderProteinEntries();
+  }
+  if (e.target.id === 'proteinMode') {
+    const byPortion = e.target.value === 'portion';
+    $('#proteinPortion').hidden = !byPortion;
+    $('#proteinDirect').hidden = byPortion;
+  }
+});
+
+$('#app').addEventListener('submit', e => {
+  if (e.target.id !== 'proteinForm') return;
+  e.preventDefault();
+  saveProtein(e.target);
 });
 
 $('#app').addEventListener('click', e => {
@@ -675,6 +765,9 @@ $('#app').addEventListener('click', e => {
   else if (ds.delm) {
     if (confirm('Удалить этот замер?')) deleteRecord('m', +ds.delm);
   }
+  else if (ds.delp) {
+    if (confirm('Удалить эту запись о белке?')) deleteRecord('p', +ds.delp);
+  }
   else if (b.id === 'finish') finishWorkout();
   else if (b.id === 'saveMeasure') saveMeasure();
   else if (b.id === 'export') exportData();
@@ -693,7 +786,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
 let NOTES = null;
 fetch('notes.json', { cache: 'no-store' })
   .then(r => r.ok ? r.json() : null)
-  .then(n => { NOTES = n; if (tab !== 'measures') render(); })
+  .then(n => { NOTES = n; if (tab === 'workout' || tab === 'history') render(); })
   .catch(() => {});
 
 render();
