@@ -85,7 +85,8 @@ input { text-align: center; }
 .protein-form label { display: grid; gap: 4px; }
 .protein-form [hidden] { display: none; }
 .protein-entry-name { overflow-wrap: anywhere; min-width: 0; }
-.protein-entry-amount { white-space: nowrap; margin-left: auto; }
+.nutrition-totals { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 8px 0 12px; }
+.nutrition-totals strong { display: block; }
 .chart { width: 100%; height: auto; display: block; }
 .chart text { fill: var(--muted); font-size: 11px; }
 nav {
@@ -636,39 +637,56 @@ function saveMeasure() {
 let proteinDate = today();
 const PROTEIN_GRAMS_PER_KG = 1.8;
 const proteinFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
-// Ориентировочное содержание белка в 100 г съедобной части.
+const NUTRIENTS = [
+  { key: 'calories', label: 'Калории', unit: 'ккал', limit: 900 },
+  { key: 'grams', label: 'Белок', unit: 'г', limit: 100 },
+  { key: 'fat', label: 'Жиры', unit: 'г', limit: 100 },
+  { key: 'carbs', label: 'Углеводы', unit: 'г', limit: 100 }
+];
+// На 100 г съедобной части: калории, белок, жиры, углеводы. Значения ориентировочные.
 const PROTEIN_FOODS = {
   'Мясо, рыба и яйца': {
-    'Куриная грудка, запечённая': 31,
-    'Куриная грудка, сырая': 22.5,
-    'Грудка индейки, запечённая': 29.5,
-    'Говяжий фарш 90% постного мяса, готовый': 26,
-    'Лосось, готовый': 22.1,
-    'Тунец консервированный, без жидкости': 25,
-    'Яйцо варёное, без скорлупы': 12.6
+    'Куриная грудка, запечённая': [165, 31, 3.6, 0],
+    'Куриная грудка, сырая': [120, 22.5, 2.6, 0],
+    'Грудка индейки, запечённая': [147, 29.5, 2.1, 0],
+    'Говяжий фарш 90% постного мяса, готовый': [230, 26, 13, 0],
+    'Лосось, готовый': [206, 22.1, 12.4, 0],
+    'Тунец консервированный, без жидкости': [116, 25, 0.8, 0],
+    'Яйцо варёное, без скорлупы': [155, 12.6, 10.6, 1.1]
   },
   'Молочные продукты': {
-    'Творог 5%': 16,
-    'Греческий йогурт без добавок': 10,
-    'Молоко 2,5%': 3.2,
-    'Сыр чеддер': 25
+    'Творог 5%': [118, 16, 5, 2.3],
+    'Греческий йогурт без добавок, обезжиренный': [59, 10, 0.4, 3.6],
+    'Молоко 2,5%': [52, 3.2, 2.5, 4.7],
+    'Сыр чеддер': [403, 25, 33, 1.3]
   },
   'Спортивное питание': {
-    'Сывороточный протеин, сухой порошок': 78
+    'Сывороточный протеин, сухой порошок': [400, 78, 6, 8]
   },
   'Крупы, бобовые и орехи': {
-    'Овсяные хлопья, сухие': 13,
-    'Гречка, варёная': 3.4,
-    'Рис белый, варёный': 2.7,
-    'Макароны, варёные': 5.8,
-    'Чечевица, варёная': 9,
-    'Нут, варёный': 8.9,
-    'Миндаль': 21
+    'Овсяные хлопья, сухие': [379, 13, 6.5, 67.7],
+    'Гречка, варёная': [92, 3.4, 0.6, 19.9],
+    'Рис белый, варёный': [130, 2.7, 0.3, 28.2],
+    'Макароны, варёные': [158, 5.8, 0.9, 30.9],
+    'Чечевица, варёная': [116, 9, 0.4, 20.1],
+    'Нут, варёный': [164, 8.9, 2.6, 27.4],
+    'Миндаль': [579, 21, 50, 21.6]
   }
 };
 
+function nutritionFields() {
+  return NUTRIENTS.map(({ key, label, unit }) =>
+    `<label>${label}, ${unit}<input name="${key === 'grams' ? 'per100' : key}" inputmode="decimal"></label>`
+  ).join('');
+}
+
+function nutritionText(values) {
+  return NUTRIENTS.filter(({ key }) => Number.isFinite(values[key]))
+    .map(({ key, label, unit }) => `${label} ${proteinFormat.format(values[key])} ${unit}`).join(' · ');
+}
+
 function renderProtein() {
-  $('#app').innerHTML = `<h2>Белок</h2>
+  $('#app').innerHTML = `<h2>Питание</h2>
     <div class="card"><label>Дата<input type="date" id="proteinDate" value="${esc(proteinDate)}"></label></div>
     <section class="card" id="proteinEntries" aria-live="polite"></section>
     <form class="card protein-form" id="proteinForm">
@@ -684,27 +702,27 @@ function renderProtein() {
           <option value="">Выбери продукт</option>
           <optgroup id="proteinCustomOptions" label="Мои продукты" hidden></optgroup>
           ${Object.entries(PROTEIN_FOODS).map(([group, foods]) =>
-            `<optgroup label="${esc(group)}">${Object.entries(foods).map(([name, per100]) =>
-              `<option value="${esc(name)}">${esc(name)} · ${proteinFormat.format(per100)} г</option>`
+            `<optgroup label="${esc(group)}">${Object.keys(foods).map(name =>
+              `<option value="${esc(name)}">${esc(name)}</option>`
             ).join('')}</optgroup>`
           ).join('')}
         </select>
       </label>
       <label id="proteinFoodName" hidden>Продукт <input name="food" maxlength="80" placeholder="Например, творог"></label>
       <label id="proteinDirect" hidden>Белок, г<input name="grams" inputmode="decimal" placeholder="25"></label>
-      <div id="proteinPortion"><div class="grid2">
-        <label>Вес порции, г<input name="portion" inputmode="decimal" placeholder="150"></label>
-        <label id="proteinPer100" hidden>Белок на 100 г<input name="per100" inputmode="decimal" placeholder="16"></label>
-      </div></div>
-      <div class="meta" id="proteinPreview" aria-live="polite">В списке указано примерное количество белка на 100 г.</div>
-      <button class="primary" type="submit">Добавить белок</button>
+      <label id="proteinPortion">Вес порции, г<input name="portion" inputmode="decimal" placeholder="150"></label>
+      <div id="proteinPer100" hidden><div class="meta">По этикетке на 100 г</div>
+        <div class="grid2">${nutritionFields()}</div></div>
+      <div class="meta" id="proteinPreview" aria-live="polite"></div>
+      <button class="primary" type="submit">Добавить запись</button>
     </form>
     <details class="card">
       <summary>Мои продукты</summary>
       <div id="proteinCustomList"></div>
       <form class="protein-form" id="proteinCustomForm">
         <label>Название продукта<input name="food" maxlength="80" required placeholder="Например, мой творог"></label>
-        <label>Белок на 100 г<input name="per100" inputmode="decimal" required placeholder="17,5"></label>
+        <div class="meta">По этикетке на 100 г</div>
+        <div class="grid2">${nutritionFields()}</div>
         <button type="submit">Сохранить продукт</button>
       </form>
     </details>
@@ -719,13 +737,13 @@ function renderCustomFoods() {
   const options = $('#proteinCustomOptions');
   const foods = db.proteinFoods.slice().sort((a, b) => a.food.localeCompare(b.food, 'ru'));
   options.hidden = !foods.length;
-  options.innerHTML = foods.map(({ id, food, per100 }) =>
-    `<option value="custom-${Number(id)}">${esc(food)} · ${proteinFormat.format(per100)} г</option>`
+  options.innerHTML = foods.map(({ id, food }) =>
+    `<option value="custom-${Number(id)}">${esc(food)}</option>`
   ).join('');
   select.value = Array.from(select.options).some(option => option.value === selected) ? selected : '';
-  $('#proteinCustomList').innerHTML = foods.map(({ id, food, per100 }) =>
-    `<div class="list-item"><span class="protein-entry-name">${esc(food)}</span>
-      <span class="protein-entry-amount">${proteinFormat.format(per100)} г / 100 г</span>
+  $('#proteinCustomList').innerHTML = foods.map(({ id, food, per100, ...values }) =>
+    `<div class="list-item"><span class="protein-entry-name">${esc(food)}
+      <br><span class="meta">${nutritionText({ ...values, grams: per100 })} / 100 г</span></span>
       <button type="button" class="danger" data-delf="${Number(id)}" aria-label="Удалить свой продукт">✕</button></div>`
   ).join('');
   updateProteinPreview(select.form);
@@ -734,13 +752,14 @@ function renderCustomFoods() {
 function saveCustomFood(form) {
   const fields = new FormData(form);
   const food = fields.get('food').trim();
-  const per100 = positiveDecimal(fields.get('per100'));
-  if (!food || !Number.isFinite(per100) || per100 > 100) {
-    alert('Укажи название и количество белка на 100 г больше 0 и до 100.');
+  const nutrition = nutritionFromLabel(fields);
+  if (!food || !nutrition || !Object.keys(nutrition).length) {
+    alert('Укажи название и хотя бы одно корректное значение на 100 г.');
     return;
   }
+  const { grams: per100, ...values } = nutrition;
   const id = Date.now();
-  db.proteinFoods.push({ id, date: today(), food, per100 });
+  db.proteinFoods.push({ id, date: today(), food, per100, ...values });
   save();
   markDirty();
   form.reset();
@@ -755,26 +774,35 @@ function saveCustomFood(form) {
 
 function renderProteinEntries() {
   const entries = db.protein.filter(entry => entry.date === proteinDate);
-  const total = entries.reduce((sum, entry) => sum + entry.grams, 0);
+  const totals = Object.fromEntries(NUTRIENTS.map(({ key }) => {
+    const known = entries.filter(entry => Number.isFinite(entry[key]));
+    return [key, entries.length && !known.length ? null : known.reduce((sum, entry) => sum + entry[key], 0)];
+  }));
+  const incomplete = entries.some(entry => NUTRIENTS.some(({ key }) => !Number.isFinite(entry[key])));
   const weight = db.measures
     .filter(measure => measure.date <= proteinDate && Number.isFinite(measure.weight) && measure.weight > 0)
     .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id)[0]?.weight;
   let goalSummary = '<p class="meta">Чтобы увидеть цель, запиши вес во вкладке «Замеры» за этот день или раньше.</p>';
   if (weight) {
     const goal = Math.round(weight * PROTEIN_GRAMS_PER_KG);
-    const remaining = Math.max(0, goal - total);
+    const remaining = Math.max(0, goal - (totals.grams ?? 0));
     const status = Math.round(remaining * 100) > 0
-      ? `Осталось добрать ${proteinFormat.format(remaining)} г`
-      : 'Дневная цель достигнута';
+      ? `Осталось добрать ${proteinFormat.format(remaining)} г белка`
+      : 'Дневная цель по белку достигнута';
     goalSummary = `<div><strong>${status}</strong></div>
-      <p class="meta">Цель ${proteinFormat.format(goal)} г ·
+      <p class="meta">Цель по белку ${proteinFormat.format(goal)} г ·
         ${proteinFormat.format(weight)} кг × ${proteinFormat.format(PROTEIN_GRAMS_PER_KG)} г/кг</p>`;
   }
-  $('#proteinEntries').innerHTML = `<h3>Белок за день · ${proteinFormat.format(total)} г</h3>` + goalSummary +
+  $('#proteinEntries').innerHTML = `<h3>Итого за день</h3><div class="nutrition-totals">
+    ${NUTRIENTS.map(({ key, label, unit }) =>
+      `<div><span class="meta">${label}</span><strong>${totals[key] === null ? '—' : proteinFormat.format(totals[key]) + ' ' + unit}</strong></div>`
+    ).join('')}</div>
+    ${incomplete ? '<p class="meta">Итог включает только указанные значения. У части записей данные неполные.</p>' : ''}
+    ${goalSummary}` +
     (entries.length ? entries.slice().reverse().map(entry =>
-      `<div class="list-item"><span class="protein-entry-name">${esc(entry.food || 'Белок')}</span>
-        <span class="protein-entry-amount">${proteinFormat.format(entry.grams)} г</span>
-        <button type="button" class="danger" data-delp="${Number(entry.id)}" aria-label="Удалить запись о белке">✕</button></div>`
+      `<div class="list-item"><span class="protein-entry-name">${esc(entry.food || 'Запись')}
+        <br><span class="meta">${nutritionText(entry)}</span></span>
+        <button type="button" class="danger" data-delp="${Number(entry.id)}" aria-label="Удалить запись">✕</button></div>`
     ).join('') : '<p class="meta">Записей за этот день пока нет.</p>');
 }
 
@@ -784,50 +812,75 @@ function positiveDecimal(value) {
   return /^\d*\.?\d+$/.test(raw) && Number.isFinite(number) && number > 0 ? number : NaN;
 }
 
+function nutritionFromLabel(fields) {
+  const values = {};
+  for (const { key, limit } of NUTRIENTS) {
+    const raw = fields.get(key === 'grams' ? 'per100' : key).trim();
+    if (!raw) continue;
+    const value = Number(raw.replace(',', '.'));
+    if (!/^\d*([.,]\d+)?$/.test(raw) || !Number.isFinite(value) || value > limit) return null;
+    values[key] = value;
+  }
+  return values;
+}
+
 function proteinDraft(form) {
   const fields = new FormData(form);
   const mode = fields.get('mode');
-  if (mode === 'grams') return { food: fields.get('food').trim(), grams: positiveDecimal(fields.get('grams')) };
-  const portion = positiveDecimal(fields.get('portion'));
-  if (mode === 'catalog') {
-    const food = fields.get('catalog');
-    if (food.startsWith('custom-')) {
-      const saved = db.proteinFoods.find(entry => entry.id === Number(food.slice(7)));
-      return { food: saved?.food, grams: portion * (saved?.per100 / 100) };
-    }
-    const per100 = Object.values(PROTEIN_FOODS).find(group => Object.hasOwn(group, food))?.[food];
-    return { food, grams: portion * (per100 / 100) };
+  if (mode === 'grams') {
+    const grams = positiveDecimal(fields.get('grams'));
+    return { food: fields.get('food').trim(), values: Number.isFinite(grams) ? { grams } : {} };
   }
-  const per100 = positiveDecimal(fields.get('per100'));
-  return { food: fields.get('food').trim(), grams: per100 <= 100 ? portion * (per100 / 100) : NaN };
+  const portion = positiveDecimal(fields.get('portion'));
+  let food = fields.get('food').trim();
+  let per100;
+  if (mode === 'catalog') {
+    const selected = fields.get('catalog');
+    if (selected.startsWith('custom-')) {
+      const saved = db.proteinFoods.find(entry => entry.id === Number(selected.slice(7)));
+      food = saved?.food;
+      per100 = { grams: saved?.per100, calories: saved?.calories, fat: saved?.fat, carbs: saved?.carbs };
+    } else {
+      food = selected;
+      const preset = Object.values(PROTEIN_FOODS).find(group => Object.hasOwn(group, food))?.[food];
+      per100 = preset && Object.fromEntries(NUTRIENTS.map(({ key }, i) => [key, preset[i]]));
+    }
+  } else {
+    per100 = nutritionFromLabel(fields);
+  }
+  const values = {};
+  if (Number.isFinite(portion) && per100) {
+    for (const { key } of NUTRIENTS) {
+      const value = per100[key] * (portion / 100);
+      if (Number.isFinite(value)) values[key] = value;
+    }
+  }
+  return { food, values };
 }
 
 function updateProteinPreview(form) {
-  const { grams } = proteinDraft(form);
-  $('#proteinPreview').textContent = Number.isFinite(grams) && grams > 0
-    ? `В порции ${proteinFormat.format(grams)} г белка`
-    : form.elements.namedItem('mode').value === 'catalog'
-      ? 'В списке указано примерное количество белка на 100 г.'
-      : '';
+  const { values } = proteinDraft(form);
+  const preview = nutritionText(values);
+  $('#proteinPreview').textContent = preview ||
+    (form.elements.namedItem('mode').value === 'catalog' ? 'Значения для продуктов из общего списка ориентировочные.' : '');
 }
 
 function saveProtein(form) {
-  const { food, grams } = proteinDraft(form);
+  const { food, values } = proteinDraft(form);
   const mode = form.elements.namedItem('mode').value;
   if (mode === 'catalog' && !food) { alert('Выбери продукт из списка.'); return; }
-  if (mode === 'portion' && !Number.isFinite(grams)) {
-    alert('Укажи вес порции больше нуля и количество белка на 100 г больше 0 и до 100.');
+  if (!Object.keys(values).length) {
+    alert(mode === 'grams' ? 'Укажи количество белка больше нуля.' :
+      'Укажи вес порции больше нуля и проверь данные на 100 г.');
     return;
   }
-  if (mode === 'catalog' && !Number.isFinite(grams)) { alert('Укажи вес порции больше нуля.'); return; }
-  if (!Number.isFinite(grams) || grams <= 0) { alert('Укажи количество белка больше нуля.'); return; }
-  db.protein.push({ id: Date.now(), date: proteinDate, food, grams });
+  db.protein.push({ id: Date.now(), date: proteinDate, food, ...values });
   save();
   markDirty();
-  for (const name of ['food', 'grams', 'portion', 'per100']) form.elements.namedItem(name).value = '';
+  for (const name of ['food', 'grams', 'portion', 'per100', 'calories', 'fat', 'carbs']) form.elements.namedItem(name).value = '';
   updateProteinPreview(form);
   renderProteinEntries();
-  toast('Белок добавлен');
+  toast('Запись добавлена');
 }
 
 // ===== Отрисовка и обработчики =====
