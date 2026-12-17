@@ -629,6 +629,7 @@ function saveMeasure() {
 
 // ===== Вкладка «Белок» =====
 let proteinDate = today();
+const PROTEIN_GRAMS_PER_KG = 1.8;
 const proteinFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 
 function renderProtein() {
@@ -657,7 +658,21 @@ function renderProtein() {
 function renderProteinEntries() {
   const entries = db.protein.filter(entry => entry.date === proteinDate);
   const total = entries.reduce((sum, entry) => sum + entry.grams, 0);
-  $('#proteinEntries').innerHTML = `<h3>Белок за день · ${proteinFormat.format(total)} г</h3>` +
+  const weight = db.measures
+    .filter(measure => measure.date <= proteinDate && Number.isFinite(measure.weight) && measure.weight > 0)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id)[0]?.weight;
+  let goalSummary = '<p class="meta">Чтобы увидеть цель, запиши вес во вкладке «Замеры» за этот день или раньше.</p>';
+  if (weight) {
+    const goal = Math.round(weight * PROTEIN_GRAMS_PER_KG);
+    const remaining = Math.max(0, goal - total);
+    const status = Math.round(remaining * 100) > 0
+      ? `Осталось добрать ${proteinFormat.format(remaining)} г`
+      : 'Дневная цель достигнута';
+    goalSummary = `<div><strong>${status}</strong></div>
+      <p class="meta">Цель ${proteinFormat.format(goal)} г ·
+        ${proteinFormat.format(weight)} кг × ${proteinFormat.format(PROTEIN_GRAMS_PER_KG)} г/кг</p>`;
+  }
+  $('#proteinEntries').innerHTML = `<h3>Белок за день · ${proteinFormat.format(total)} г</h3>` + goalSummary +
     (entries.length ? entries.slice().reverse().map(entry =>
       `<div class="list-item"><span class="protein-entry-name">${esc(entry.food || 'Белок')}</span>
         <span class="protein-entry-amount">${proteinFormat.format(entry.grams)} г</span>
