@@ -180,6 +180,7 @@ function load() {
   d.workouts = d.workouts || [];
   d.measures = d.measures || [];
   d.protein = d.protein || [];
+  d.proteinFoods = d.proteinFoods || [];
   d.drafts = d.drafts || {};
   return d;
 }
@@ -191,9 +192,9 @@ function save() {
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
 // ===== Синхронизация истории через Telegram =====
-const SYNC_GROUPS = { w: 'workouts', m: 'measures', p: 'protein' };
-const CLOUD_KEY = /^gym_(w|m|p)_(\d+)$/;
-const DELETED_KEY = /^gym_deleted_(w|m|p)_(\d+)$/;
+const SYNC_GROUPS = { w: 'workouts', m: 'measures', p: 'protein', f: 'proteinFoods' };
+const CLOUD_KEY = /^gym_(w|m|p|f)_(\d+)$/;
+const DELETED_KEY = /^gym_deleted_(w|m|p|f)_(\d+)$/;
 let cloud;
 let syncing = false;
 let syncAgain = false;
@@ -241,7 +242,8 @@ function deleteRecord(group, id) {
   db[collection] = db[collection].filter(record => record.id !== id);
   save();
   markDirty();
-  render();
+  if (group === 'f' && tab === 'protein') renderCustomFoods();
+  else render();
 }
 
 function markDirty() {
@@ -263,7 +265,7 @@ async function trySync() {
       db[collection].map(record => recordKey(group, record.id))));
     const toRead = [...keys].filter(key =>
       CLOUD_KEY.test(key) && !localKeys.has(key) && !deleted.has(deletedKey(key)));
-    const incoming = { workouts: [], measures: [], protein: [] };
+    const incoming = Object.fromEntries(Object.values(SYNC_GROUPS).map(collection => [collection, []]));
     for (let i = 0; i < toRead.length; i += 32) {
       const values = await cloudCall('getItems', toRead.slice(i, i + 32));
       for (const [key, value] of Object.entries(values)) {
@@ -291,7 +293,10 @@ async function trySync() {
     }
     if (changed) {
       save();
-      if (tab === 'protein') renderProteinEntries();
+      if (tab === 'protein') {
+        renderProteinEntries();
+        renderCustomFoods();
+      }
       else if (tab !== 'measures') render();
     }
 
@@ -672,8 +677,9 @@ function renderProtein() {
         </select>
       </label>
       <label id="proteinCatalog">Продукт
-        <select name="catalog">
+        <select name="catalog" id="proteinFoodSelect">
           <option value="">Выбери продукт</option>
+          <optgroup id="proteinCustomOptions" label="Мои продукты" hidden></optgroup>
           ${Object.entries(PROTEIN_FOODS).map(([group, foods]) =>
             `<optgroup label="${esc(group)}">${Object.entries(foods).map(([name, per100]) =>
               `<option value="${esc(name)}">${esc(name)} · ${proteinFormat.format(per100)} г</option>`
@@ -690,8 +696,58 @@ function renderProtein() {
       <div class="meta" id="proteinPreview" aria-live="polite">В списке указано примерное количество белка на 100 г.</div>
       <button class="primary" type="submit">Добавить белок</button>
     </form>
+    <details class="card">
+      <summary>Мои продукты</summary>
+      <div id="proteinCustomList"></div>
+      <form class="protein-form" id="proteinCustomForm">
+        <label>Название продукта<input name="food" maxlength="80" required placeholder="Например, мой творог"></label>
+        <label>Белок на 100 г<input name="per100" inputmode="decimal" required placeholder="17,5"></label>
+        <button type="submit">Сохранить продукт</button>
+      </form>
+    </details>
     <p id="syncStatus" class="meta">${esc(syncStatus)}</p>`;
   renderProteinEntries();
+  renderCustomFoods();
+}
+
+function renderCustomFoods() {
+  const select = $('#proteinFoodSelect');
+  const selected = select.value;
+  const options = $('#proteinCustomOptions');
+  const foods = db.proteinFoods.slice().sort((a, b) => a.food.localeCompare(b.food, 'ru'));
+  options.hidden = !foods.length;
+  options.innerHTML = foods.map(({ id, food, per100 }) =>
+    `<option value="custom-${Number(id)}">${esc(food)} · ${proteinFormat.format(per100)} г</option>`
+  ).join('');
+  select.value = Array.from(select.options).some(option => option.value === selected) ? selected : '';
+  $('#proteinCustomList').innerHTML = foods.map(({ id, food, per100 }) =>
+    `<div class="list-item"><span class="protein-entry-name">${esc(food)}</span>
+      <span class="protein-entry-amount">${proteinFormat.format(per100)} г / 100 г</span>
+      <button type="button" class="danger" data-delf="${Number(id)}" aria-label="Удалить свой продукт">✕</button></div>`
+  ).join('');
+  updateProteinPreview(select.form);
+}
+
+function saveCustomFood(form) {
+  const fields = new FormData(form);
+  const food = fields.get('food').trim();
+  const per100 = positiveDecimal(fields.get('per100'));
+  if (!food || !Number.isFinite(per100) || per100 > 100) {
+    alert('Укажи название и количество белка на 100 г больше 0 и до 100.');
+    return;
+  }
+  const id = Date.now();
+  db.proteinFoods.push({ id, date: today(), food, per100 });
+  save();
+  markDirty();
+  form.reset();
+  renderCustomFoods();
+  if ($('#proteinMode').value === 'catalog') {
+    const select = $('#proteinFoodSelect');
+    select.value = 'custom-' + id;
+    updateProteinPreview(select.form);
+  }
+  toast('Продукт сохранён');
 }
 
 function renderProteinEntries() {
@@ -732,6 +788,10 @@ function proteinDraft(form) {
   const portion = positiveDecimal(fields.get('portion'));
   if (mode === 'catalog') {
     const food = fields.get('catalog');
+    if (food.startsWith('custom-')) {
+      const saved = db.proteinFoods.find(entry => entry.id === Number(food.slice(7)));
+      return { food: saved?.food, grams: portion * (saved?.per100 / 100) };
+    }
     const per100 = Object.values(PROTEIN_FOODS).find(group => Object.hasOwn(group, food))?.[food];
     return { food, grams: portion * (per100 / 100) };
   }
@@ -818,9 +878,10 @@ $('#app').addEventListener('change', e => {
 });
 
 $('#app').addEventListener('submit', e => {
-  if (e.target.id !== 'proteinForm') return;
+  if (e.target.id !== 'proteinForm' && e.target.id !== 'proteinCustomForm') return;
   e.preventDefault();
-  saveProtein(e.target);
+  if (e.target.id === 'proteinCustomForm') saveCustomFood(e.target);
+  else saveProtein(e.target);
 });
 
 $('#app').addEventListener('click', e => {
@@ -850,6 +911,9 @@ $('#app').addEventListener('click', e => {
   }
   else if (ds.delp) {
     if (confirm('Удалить эту запись о белке?')) deleteRecord('p', +ds.delp);
+  }
+  else if (ds.delf) {
+    if (confirm('Удалить этот продукт из списка?')) deleteRecord('f', +ds.delf);
   }
   else if (b.id === 'finish') finishWorkout();
   else if (b.id === 'saveMeasure') saveMeasure();
